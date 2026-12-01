@@ -1,0 +1,521 @@
+import streamlit as st
+import pandas as pd
+import requests
+import folium
+import math
+import html
+
+from folium.plugins import MarkerCluster
+from streamlit_folium import st_folium
+
+
+st.set_page_config(
+    page_title="Sonny Angel Finder",
+    page_icon="🎀",
+    layout="wide"
+)
+
+
+# ==========================================
+# PINK WEBSITE STYLING
+# ==========================================
+
+st.markdown("""
+<style>
+
+.stApp {
+    background-color: #FFF5F8;
+}
+
+[data-testid="stAppViewContainer"] {
+    background-color: #FFF5F8;
+}
+
+[data-testid="stHeader"] {
+    background-color: #FFF5F8;
+}
+
+/* Pink headings */
+h1, h2, h3 {
+    color: #D989A9 !important;
+}
+
+/* Soft purple text */
+p {
+    color: #92788F;
+}
+
+/* Pink search buttons */
+.stButton > button,
+.stFormSubmitButton > button {
+    background-color: #E8A6BE !important;
+    color: white !important;
+    border: 1px solid #E8A6BE !important;
+    border-radius: 18px !important;
+    font-weight: bold !important;
+    padding: 10px !important;
+}
+
+/* Button hover */
+.stButton > button:hover,
+.stFormSubmitButton > button:hover {
+    background-color: #D989A9 !important;
+    border-color: #D989A9 !important;
+    color: white !important;
+}
+
+</style>
+""", unsafe_allow_html=True)
+# ==========================================
+# CUTE HEADER
+# ==========================================
+
+st.markdown("---")
+
+st.markdown(
+    "☁️ ✨ 🪽 ♡ 🪽 ✨ ☁️",
+    text_alignment="center"
+)
+
+st.markdown(
+    "<h1 style='text-align: center; color: #D989A9;'>"
+    "🎀 Sonny Angel Finder 🎀"
+    "</h1>",
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    "<p style='text-align:center;'>"
+    "Your little angel shopping companion ♡"
+    "</p>",
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    "🌷 ୨୧ Find your next little angel nearby ୨୧ 🌷",
+    text_alignment="center"
+)
+
+st.markdown("---")
+
+# ==========================================
+# SESSION STATE
+# ==========================================
+
+if "search_results" not in st.session_state:
+    st.session_state.search_results = None
+
+if "user_coordinates" not in st.session_state:
+    st.session_state.user_coordinates = None
+
+if "searched_zip" not in st.session_state:
+    st.session_state.searched_zip = None
+
+
+# ==========================================
+# LOAD RETAILER DATABASE
+# ==========================================
+
+try:
+    retailers = pd.read_csv("retailers.csv")
+
+except FileNotFoundError:
+    st.error(
+        "I couldn't find retailers.csv. "
+        "Make sure it is in the same folder as app.py."
+    )
+    st.stop()
+
+
+# Check that the necessary columns exist
+required_columns = [
+    "name",
+    "address",
+    "latitude",
+    "longitude"
+]
+
+missing_columns = [
+    column for column in required_columns
+    if column not in retailers.columns
+]
+
+if missing_columns:
+    st.error(
+        "Your retailers.csv is missing these columns: "
+        + ", ".join(missing_columns)
+    )
+    st.stop()
+
+
+# Convert coordinates to numbers
+retailers["latitude"] = pd.to_numeric(
+    retailers["latitude"], errors="coerce"
+)
+
+retailers["longitude"] = pd.to_numeric(
+    retailers["longitude"], errors="coerce"
+)
+
+# Keep retailers with coordinates
+located_stores = retailers.dropna(
+    subset=["latitude", "longitude"]
+).copy()
+
+st.markdown(
+    f"""
+    <p style="text-align:center;">
+        ♡ Exploring {len(retailers)} official retailer listings
+        and {len(located_stores)} mapped locations ♡
+    </p>
+    """,
+    unsafe_allow_html=True
+)
+
+
+# ==========================================
+# DISTANCE CALCULATOR
+# ==========================================
+
+def calculate_distance(lat1, lon1, lat2, lon2):
+
+    earth_radius = 3958.8
+
+    lat1 = math.radians(lat1)
+    lon1 = math.radians(lon1)
+    lat2 = math.radians(lat2)
+    lon2 = math.radians(lon2)
+
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+
+    a = (
+        math.sin(dlat / 2) ** 2
+        + math.cos(lat1)
+        * math.cos(lat2)
+        * math.sin(dlon / 2) ** 2
+    )
+
+    c = 2 * math.atan2(
+        math.sqrt(a),
+        math.sqrt(1 - a)
+    )
+
+    return earth_radius * c
+
+
+# ==========================================
+# ZIP CODE SEARCH
+# ==========================================
+
+st.markdown("---")
+
+left, center, right = st.columns([1, 4, 1])
+
+with center:
+
+    st.markdown(
+        "🌷 Find Sonny Angels Near You 🌷"
+    )
+
+    st.caption(
+        "♡ Enter your ZIP code and we'll find your closest little angels ♡"
+    )
+
+    with st.form("zip_search_form"):
+
+        zip_code = st.text_input(
+            "📍 Your ZIP code",
+            placeholder="Example: 19103",
+            max_chars=5
+        )
+
+        search_button = st.form_submit_button(
+            "🎀 Find My Sonny Angels 🎀",
+            use_container_width=True
+        )
+
+st.markdown("---")
+
+
+if search_button:
+
+    if len(zip_code) != 5 or not zip_code.isdigit():
+
+        st.error("Please enter a valid 5-digit ZIP code.")
+
+    else:
+
+        with st.spinner("Finding your nearest little angels... 🎀"):
+
+            try:
+
+                response = requests.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={
+                        "postalcode": zip_code,
+                        "country": "USA",
+                        "format": "json",
+                        "limit": 1
+                    },
+                    headers={
+                        "User-Agent": "SonnyAngelFinder/1.0"
+                    },
+                    timeout=30
+                )
+
+                response.raise_for_status()
+
+                results = response.json()
+
+                if not results:
+
+                    st.error(
+                        "Sorry! We couldn't find that ZIP code. "
+                        "Please try another one."
+                    )
+
+                else:
+
+                    user_lat = float(results[0]["lat"])
+                    user_lon = float(results[0]["lon"])
+
+                    nearby = located_stores.copy()
+
+                    nearby["distance"] = nearby.apply(
+                        lambda store: calculate_distance(
+                            user_lat,
+                            user_lon,
+                            store["latitude"],
+                            store["longitude"]
+                        ),
+                        axis=1
+                    )
+
+                    closest_stores = nearby.sort_values(
+                        "distance"
+                    ).head(10)
+
+                    st.session_state.search_results = closest_stores
+
+                    st.session_state.user_coordinates = (
+                        user_lat,
+                        user_lon
+                    )
+
+                    st.session_state.searched_zip = zip_code
+
+            except requests.RequestException:
+
+                st.error(
+                    "There was a connection problem. "
+                    "Please try again in a moment."
+                )
+
+
+# ==========================================
+# DISPLAY SEARCH RESULTS
+# ==========================================
+
+if st.session_state.search_results is not None:
+
+    closest_stores = st.session_state.search_results
+
+    user_lat, user_lon = st.session_state.user_coordinates
+
+    st.markdown("---")
+
+    st.markdown(
+        f"""
+        <h2 style="text-align:center;">
+            🎀 Your Nearby Sonny Angel Stores 🎀
+        </h2>
+
+        <p style="text-align:center;">
+            Results near ZIP code {st.session_state.searched_zip}
+        </p>
+        """,
+        unsafe_allow_html=True
+    )
+
+    st.success(
+        f"Found {len(closest_stores)} nearby retailer listings!"
+    )
+
+
+        # ======================================
+        # STORE LISTINGS
+        # ======================================
+
+    
+    for _, store in closest_stores.iterrows():
+
+        with st.container(border=True):
+
+            st.markdown(
+                "🎀 **A LITTLE ANGEL RETAILER** 🎀"
+            )
+
+            st.markdown(
+                f"### 🪽 {store['name']}"
+            )
+
+            st.write(f"📍 {store['address']}")
+
+            st.markdown(
+                f"✨ **{store['distance']:.1f} miles away**"
+            )
+
+            st.divider()
+
+            directions = (
+                "https://www.google.com/maps/dir/?api=1&destination="
+                + requests.utils.quote(str(store["address"]))
+            )
+
+            st.link_button(
+                "🎀 Get Directions ♡",
+                directions,
+                use_container_width=True
+            )
+
+
+
+    # ======================================
+    # INTERACTIVE MAP
+    # ======================================
+
+    st.markdown("---")
+
+    st.markdown(
+        "<h2 style='text-align:center; color:#D989A9;'>"
+        "🪽 Your Little Angel Map 🪽"
+        "</h2>",
+        unsafe_allow_html=True
+)
+
+    st.markdown(
+        "<p style='text-align:center;'>"
+        "୨୧ Follow the pink bows to discover Sonny Angel retailers! ୨୧"
+        "</p>",
+        unsafe_allow_html=True
+    )
+
+    st.caption("💜 Lavender marker = your location | 🎀 Pink bows = retailers")
+
+
+    
+    m = folium.Map(
+        location=[user_lat, user_lon],
+        zoom_start=11,
+        tiles="OpenStreetMap",
+        control_scale=True
+    )
+
+
+    # Lavender marker for your location
+    folium.CircleMarker(
+        location=[user_lat, user_lon],
+        radius=12,
+        color="#FFFFFF",
+        weight=3,
+        fill=True,
+        fill_color="#B99AD8",
+        fill_opacity=1,
+        popup="You're here! ♡"
+    ).add_to(m)
+
+
+    # Group retailer markers together
+    marker_cluster = MarkerCluster().add_to(m)
+
+
+    # Add pink bow markers for each store
+    for _, store in closest_stores.iterrows():
+
+        store_name = html.escape(str(store["name"]))
+        store_address = html.escape(str(store["address"]))
+
+        popup_text = f"""
+        <div style="
+            font-family: Georgia, serif;
+            color: #92788F;
+            min-width: 150px;
+        ">
+
+            <h4 style="color: #D989A9;">
+                🎀 {store_name}
+            </h4>
+
+            <p>📍 {store_address}</p>
+
+            <p>
+                ✨ {store['distance']:.1f} miles away
+            </p>
+
+        </div>
+        """
+
+        folium.Marker(
+            location=[
+                store["latitude"],
+                store["longitude"]
+            ],
+
+            popup=folium.Popup(
+                popup_text,
+                max_width=250
+            ),
+
+            icon=folium.DivIcon(
+                html="""
+                <div style="
+                    background-color: #F8C8DC;
+                    border: 2px solid white;
+                    border-radius: 50%;
+                    width: 35px;
+                    height: 35px;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 19px;
+                    box-shadow: 0 2px 6px #D9A5BE;
+                ">
+                    🎀
+                </div>
+                """,
+
+                icon_size=(35, 35),
+                icon_anchor=(17, 17)
+            )
+        ).add_to(marker_cluster)
+
+
+    # Display map
+    st_folium(
+    m,
+    width=None,
+    height=620,
+    key="sonny_angel_map"
+)
+
+
+    # ======================================
+    # FOOTER
+    # ======================================
+
+    st.markdown("""
+    <div style="
+        text-align:center;
+        padding:25px;
+        color:#D989A9;
+        font-family:Georgia, serif;
+        font-size:18px;
+    ">
+        ♡ Happy Sonny Angel hunting! ♡
+        <br>
+        🎀 ☁️ ✨
+    </div>
+    """, unsafe_allow_html=True)
+
+
